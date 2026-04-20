@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>LZW // HOME</title>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet"/>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js"></script>
+  <style>
+    :root {
+      --bg:      #f9d6e8;
+      --dot:     #f0a8cc;
+      --dot2:    #e880b8;
+      --accent:  #8b0050;
+      --accent2: #6a0080;
+      --accent3: #c0006a;
+      --almond:  #c49a6c;
+      --text:    #1e0018;
+      --text-dim:#6e2050;
+      --border:  #d070a8;
+      --panel:   #fef0f8;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Press Start 2P', monospace;
+      background: var(--bg);
+      cursor: none;
+    }
+
+    /* ── POLKA DOT CANVAS ── */
+    #dot-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+    }
+
+    /* ── CUSTOM CURSOR ── */
+    #cursor {
+      position: fixed;
+      width: 16px; height: 16px;
+      background: var(--accent3);
+      border: 2px solid var(--accent);
+      pointer-events: none;
+      z-index: 9999;
+      transform: translate(-50%, -50%);
+      transition: width 0.1s, height 0.1s;
+      image-rendering: pixelated;
+    }
+    #cursor.clicking {
+      width: 10px; height: 10px;
+      background: var(--almond);
+    }
+
+    /* ── MAIN STAGE ── */
+    #stage {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 40px;
+    }
+
+    /* ── SPARKLE SVG ── */
+    #sparkle-wrap {
+      position: relative;
+      width: 120px;
+      height: 120px;
+    }
+    #sparkle-svg {
+      width: 120px;
+      height: 120px;
+      filter: drop-shadow(0 0 12px rgba(196,154,108,0.7));
+    }
+
+    /* orbiting mini-dots around sparkle */
+    .orbit-dot {
+      position: absolute;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--accent3);
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+    }
+
+    /* ── TITLE ── */
+    #title-wrap {
+      text-align: center;
+      line-height: 1.8;
+    }
+    #title-lzw {
+      font-size: clamp(28px, 6vw, 56px);
+      color: var(--almond);
+      text-shadow: 3px 3px 0 #a07040, 6px 6px 0 rgba(180,130,80,0.18);
+      display: inline-block;
+    }
+    #title-enc {
+      font-size: clamp(10px, 2.5vw, 20px);
+      color: var(--accent);
+      text-shadow: 2px 2px 0 var(--border);
+      display: block;
+      margin-top: 10px;
+      letter-spacing: 0.12em;
+    }
+    #title-sub {
+      font-size: clamp(6px, 1.2vw, 9px);
+      color: var(--text-dim);
+      display: block;
+      margin-top: 14px;
+      letter-spacing: 0.18em;
+    }
+
+    /* ── ENTER BUTTON ── */
+    #enter-btn {
+      font-family: 'Press Start 2P', monospace;
+      font-size: clamp(8px, 1.5vw, 11px);
+      color: var(--accent);
+      background: var(--panel);
+      border: 3px solid var(--accent);
+      padding: 16px 36px;
+      cursor: none;
+      text-decoration: none;
+      display: inline-block;
+      box-shadow: 5px 5px 0 var(--border);
+      transition: box-shadow 0.1s, transform 0.1s;
+      position: relative;
+      letter-spacing: 0.1em;
+    }
+    #enter-btn::before {
+      content: '';
+      position: absolute;
+      inset: 3px;
+      border: 1px dashed var(--dot2);
+      pointer-events: none;
+      opacity: 0.5;
+    }
+    #enter-btn:hover {
+      background: var(--accent);
+      color: #fff;
+    }
+    #enter-btn:active {
+      transform: translate(3px,3px);
+      box-shadow: 2px 2px 0 var(--border);
+    }
+
+    /* ── FLOATING PIXELS (decorative) ── */
+    .pixel {
+      position: fixed;
+      width: 6px; height: 6px;
+      background: var(--dot2);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ── BURST particles on click ── */
+    .burst {
+      position: fixed;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 500;
+    }
+  </style>
+</head>
+<body>
+
+<!-- Custom cursor -->
+<div id="cursor"></div>
+
+<!-- Polka dot canvas -->
+<canvas id="dot-canvas"></canvas>
+
+<!-- Decorative floating pixels -->
+<div class="pixel" id="px1" style="top:15%;left:8%"></div>
+<div class="pixel" id="px2" style="top:70%;left:5%"></div>
+<div class="pixel" id="px3" style="top:20%;right:10%"></div>
+<div class="pixel" id="px4" style="top:80%;right:8%"></div>
+<div class="pixel" id="px5" style="top:45%;left:3%"></div>
+<div class="pixel" id="px6" style="top:55%;right:4%"></div>
+
+<!-- Main stage -->
+<div id="stage">
+
+  <!-- Sparkle -->
+  <div id="sparkle-wrap">
+    <div class="orbit-dot" id="od1"></div>
+    <div class="orbit-dot" id="od2"></div>
+    <div class="orbit-dot" id="od3"></div>
+    <svg id="sparkle-svg" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+      <!-- outer 4-point star -->
+      <polygon id="star-outer"
+        points="60,4 68,52 116,60 68,68 60,116 52,68 4,60 52,52"
+        fill="#c49a6c" stroke="#a07040" stroke-width="2"/>
+      <!-- inner 4-point star -->
+      <polygon id="star-inner"
+        points="60,24 65,55 96,60 65,65 60,96 55,65 24,60 55,55"
+        fill="#f9d6e8" stroke="#c49a6c" stroke-width="1.5" opacity="0.85"/>
+      <!-- center dot -->
+      <circle id="star-center" cx="60" cy="60" r="8" fill="#8b0050"/>
+      <!-- sparkle rays (4 small diamonds) -->
+      <polygon points="60,0 62,10 60,20 58,10" fill="#d070a8" opacity="0.7"/>
+      <polygon points="100,60 110,62 120,60 110,58" fill="#d070a8" opacity="0.7"/>
+      <polygon points="60,100 62,110 60,120 58,110" fill="#d070a8" opacity="0.7"/>
+      <polygon points="0,60 10,62 20,60 10,58" fill="#d070a8" opacity="0.7"/>
+    </svg>
+  </div>
+
+  <!-- Title -->
+  <div id="title-wrap">
+    <span id="title-lzw">LZW</span>
+    <span id="title-enc">ENCODING</span>
+    <h2>LZW Needs Almonds</h2>
+    <span id="title-sub">LEMPEL · ZIV · WELCH · COMPRESSION</span>
+  </div>
+
+  <!-- Enter button -->
+  <a href="index.html" id="enter-btn">[ ENTER PLAYGROUND ]</a>
+
+</div>
+
+<script>
+// ═══════════════════════════════════════════
+// POLKA DOT CANVAS — clickable, animated dots
+// ═══════════════════════════════════════════
+const canvas = document.getElementById('dot-canvas');
+const ctx    = canvas.getContext('2d');
+let dots     = [];
+let W, H;
+
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  buildDots();
+}
+
+function buildDots() {
+  dots = [];
+  const spacing = 48;
+  const cols = Math.ceil(W / spacing) + 1;
+  const rows = Math.ceil(H / spacing) + 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      dots.push({
+        x: c * spacing,
+        y: r * spacing,
+        ox: c * spacing,  // original x
+        oy: r * spacing,  // original y
+        r: 6,
+        color: (r + c) % 3 === 0 ? '#e880b8' : '#f0a8cc',
+        vx: 0, vy: 0,
+      });
+    }
+  }
+}
+
+function drawDots() {
+  ctx.clearRect(0, 0, W, H);
+  for (const d of dots) {
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+    ctx.fillStyle = d.color;
+    ctx.fill();
+  }
+}
+
+// Repel dots from click point, then spring back
+function repelDots(mx, my) {
+  const RADIUS = 120;
+  const FORCE  = 60;
+  for (const d of dots) {
+    const dx = d.x - mx;
+    const dy = d.y - my;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    if (dist < RADIUS && dist > 0) {
+      const strength = (1 - dist / RADIUS) * FORCE;
+      anime({
+        targets: d,
+        x: d.x + (dx / dist) * strength,
+        y: d.y + (dy / dist) * strength,
+        duration: 400,
+        easing: 'easeOutElastic(1, 0.5)',
+        update: drawDots,
+        complete: () => {
+          // spring back to origin
+          anime({
+            targets: d,
+            x: d.ox,
+            y: d.oy,
+            duration: 800,
+            easing: 'easeOutElastic(1, 0.4)',
+            update: drawDots,
+          });
+        }
+      });
+    }
+  }
+}
+
+window.addEventListener('resize', resize);
+resize();
+
+// Continuous gentle float animation
+function floatDots() {
+  const t = Date.now() * 0.001;
+  for (const d of dots) {
+    d.x = d.ox + Math.sin(t * 0.6 + d.ox * 0.02) * 2.5;
+    d.y = d.oy + Math.cos(t * 0.5 + d.oy * 0.02) * 2.5;
+  }
+  drawDots();
+  requestAnimationFrame(floatDots);
+}
+floatDots();
+
+// ═══════════════════════════════════════════
+// CURSOR
+// ═══════════════════════════════════════════
+const cursor = document.getElementById('cursor');
+document.addEventListener('mousemove', e => {
+  cursor.style.left = e.clientX + 'px';
+  cursor.style.top  = e.clientY + 'px';
+});
+document.addEventListener('mousedown', () => cursor.classList.add('clicking'));
+document.addEventListener('mouseup',   () => cursor.classList.remove('clicking'));
+
+// ═══════════════════════════════════════════
+// CLICK — repel dots + burst particles
+// ═══════════════════════════════════════════
+document.addEventListener('click', e => {
+  repelDots(e.clientX, e.clientY);
+  spawnBurst(e.clientX, e.clientY);
+});
+
+function spawnBurst(x, y) {
+  const colors = ['#c49a6c','#d070a8','#8b0050','#e880b8','#6a0080'];
+  for (let i = 0; i < 10; i++) {
+    const el = document.createElement('div');
+    el.className = 'burst';
+    el.style.left = x + 'px';
+    el.style.top  = y + 'px';
+    el.style.background = colors[i % colors.length];
+    el.style.width  = (4 + Math.random() * 6) + 'px';
+    el.style.height = el.style.width;
+    document.body.appendChild(el);
+
+    const angle = (i / 10) * Math.PI * 2;
+    const dist  = 40 + Math.random() * 60;
+    anime({
+      targets: el,
+      translateX: Math.cos(angle) * dist,
+      translateY: Math.sin(angle) * dist,
+      opacity: [1, 0],
+      scale: [1, 0],
+      duration: 600 + Math.random() * 300,
+      easing: 'easeOutExpo',
+      complete: () => el.remove(),
+    });
+  }
+}
+
+// ═══════════════════════════════════════════
+// PAGE LOAD ANIMATIONS (anime.js timeline)
+// ═══════════════════════════════════════════
+const tl = anime.timeline({ easing: 'easeOutExpo' });
+
+// 1. Sparkle entrance
+tl.add({
+  targets: '#sparkle-svg',
+  scale: [0, 1],
+  opacity: [0, 1],
+  rotate: ['-45deg', '0deg'],
+  duration: 900,
+});
+
+// 2. Title LZW
+tl.add({
+  targets: '#title-lzw',
+  translateY: [-30, 0],
+  opacity: [0, 1],
+  duration: 700,
+}, '-=400');
+
+// 3. ENCODING text
+tl.add({
+  targets: '#title-enc',
+  translateY: [-20, 0],
+  opacity: [0, 1],
+  duration: 600,
+}, '-=300');
+
+// 4. Subtitle
+tl.add({
+  targets: '#title-sub',
+  opacity: [0, 1],
+  duration: 500,
+}, '-=200');
+
+// 5. Button
+tl.add({
+  targets: '#enter-btn',
+  translateY: [20, 0],
+  opacity: [0, 1],
+  duration: 600,
+}, '-=200');
+
+// 6. Floating pixels
+tl.add({
+  targets: '.pixel',
+  opacity: [0, 0.7],
+  translateY: anime.stagger([-10, 10]),
+  delay: anime.stagger(80),
+  duration: 500,
+}, '-=400');
+
+// ═══════════════════════════════════════════
+// SPARKLE — continuous spin + pulse
+// ═══════════════════════════════════════════
+anime({
+  targets: '#star-outer',
+  rotate: { value: '1turn', duration: 8000, easing: 'linear', loop: true },
+  transformOrigin: ['60px 60px'],
+});
+
+anime({
+  targets: '#star-inner',
+  rotate: { value: '-1turn', duration: 5000, easing: 'linear', loop: true },
+  transformOrigin: ['60px 60px'],
+});
+
+anime({
+  targets: '#star-center',
+  scale: [1, 1.4, 1],
+  duration: 1200,
+  easing: 'easeInOutSine',
+  loop: true,
+  direction: 'alternate',
+});
+
+anime({
+  targets: '#sparkle-svg',
+  translateY: [-8, 8],
+  duration: 2200,
+  easing: 'easeInOutSine',
+  loop: true,
+  direction: 'alternate',
+});
+
+// ═══════════════════════════════════════════
+// ORBIT DOTS around sparkle
+// ═══════════════════════════════════════════
+function orbitDot(id, startAngle, radius, speed, color) {
+  const el = document.getElementById(id);
+  el.style.background = color;
+  let angle = startAngle;
+  function tick() {
+    angle += speed;
+    el.style.transform =
+      `translate(calc(-50% + ${Math.cos(angle) * radius}px), calc(-50% + ${Math.sin(angle) * radius}px))`;
+    requestAnimationFrame(tick);
+  }
+  tick();
+}
+
+orbitDot('od1', 0,          52, 0.025, '#c49a6c');
+orbitDot('od2', Math.PI*2/3, 44, 0.035, '#d070a8');
+orbitDot('od3', Math.PI*4/3, 58, 0.018, '#8b0050');
+
+// ═══════════════════════════════════════════
+// FLOATING PIXELS — gentle bob
+// ═══════════════════════════════════════════
+anime({
+  targets: '.pixel',
+  translateY: anime.stagger(['-12px', '12px'], { from: 'center' }),
+  translateX: anime.stagger(['-8px', '8px']),
+  duration: anime.stagger([2000, 3000]),
+  easing: 'easeInOutSine',
+  loop: true,
+  direction: 'alternate',
+  delay: anime.stagger(300),
+});
+
+// ═══════════════════════════════════════════
+// BUTTON hover pulse (anime.js)
+// ═══════════════════════════════════════════
+const btn = document.getElementById('enter-btn');
+let btnAnim = anime({
+  targets: '#enter-btn',
+  boxShadow: ['5px 5px 0px #d070a8', '7px 7px 0px #c0006a'],
+  duration: 900,
+  easing: 'easeInOutSine',
+  loop: true,
+  direction: 'alternate',
+  autoplay: true,
+});
+</script>
+<footer>
+  <center>
+  <h2 style ="color:red">ITAC - IA 2 | 2026 | Aarushee 090 | Varun Nair 088 | Rohini Vemula 119 | Jenifer Vakharia 118 </h2>
+</footer></center>
+</body>
+</html>

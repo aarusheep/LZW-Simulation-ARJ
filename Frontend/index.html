@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>LZW Encoding // DENVAAR</title>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --bg:       #f9d6e8;
+      --bg2:      #fce8f3;
+      --panel:    #fef0f8;
+      --border:   #d070a8;
+      --accent:   #8b0050;
+      --accent2:  #6a0080;
+      --accent3:  #c0006a;
+      --text:     #1e0018;
+      --text-dim: #6e2050;
+      --grid:     rgba(180,0,100,0.07);
+      --glow:     0 0 10px rgba(139,0,80,0.3);
+      --glow2:    0 0 10px rgba(106,0,128,0.3);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Press Start 2P', monospace;
+      font-size: 9px;
+      line-height: 2.2;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background-image:
+        linear-gradient(var(--grid) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 32px 32px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    body::after {
+      content: '';
+      position: fixed; inset: 0;
+      background: repeating-linear-gradient(
+        0deg, transparent, transparent 3px,
+        rgba(200,80,140,0.05) 3px, rgba(200,80,140,0.05) 4px
+      );
+      pointer-events: none;
+      z-index: 999;
+    }
+
+    .wrapper {
+      position: relative;
+      z-index: 1;
+      max-width: 940px;
+      margin: 0 auto;
+      padding: 0 24px 70px;
+    }
+
+    /* ── BREADCRUMB ── */
+    .breadcrumb {
+      display: flex; align-items: center; flex-wrap: wrap;
+      gap: 10px; padding: 24px 0 0;
+      font-size: 7px; color: var(--text-dim);
+    }
+    .breadcrumb a { color: var(--accent); text-decoration: none; }
+    .breadcrumb a:hover { text-decoration: underline; }
+    .breadcrumb .sep { color: var(--accent3); }
+
+    /* ── HEADER ── */
+    header { margin: 36px 0 44px; }
+    .header-tag {
+      font-size: 7px; color: var(--accent2);
+      letter-spacing: 0.18em; margin-bottom: 14px;
+    }
+    h1 {
+      font-size: clamp(16px, 4vw, 34px);
+      color: var(--accent); text-transform: uppercase; line-height: 1.4;
+      text-shadow: 3px 3px 0 #d070a8, 5px 5px 0 rgba(139,0,80,0.12);
+    }
+    h1 .highlight {
+      color: #c49a6c;
+      text-shadow: 3px 3px 0 #a07040, 5px 5px 0 rgba(180,130,80,0.15);
+    }
+    .header-line {
+      margin-top: 18px; height: 3px;
+      background: linear-gradient(90deg, var(--accent), var(--accent3), var(--accent2), transparent);
+    }
+    .header-sub {
+      font-size: 6px; color: var(--text-dim);
+      margin-top: 10px; letter-spacing: 0.1em;
+    }
+
+    /* ── PANEL ── */
+    .panel {
+      background: var(--panel);
+      border: 2px solid var(--border);
+      position: relative; margin-bottom: 22px;
+      box-shadow: 4px 4px 0 var(--border);
+      animation: borderPulse 4s ease-in-out infinite;
+    }
+    .panel::before {
+      content: ''; position: absolute;
+      top: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      opacity: 0.4;
+    }
+    .panel-label {
+      font-size: 8px; letter-spacing: 0.15em; text-transform: uppercase;
+      color: var(--accent); padding: 11px 16px;
+      border-bottom: 2px solid var(--border);
+      display: flex; align-items: center; gap: 8px;
+      background: rgba(139,0,80,0.05);
+    }
+    .panel-label::before { content: '▶'; font-size: 7px; color: var(--accent2); }
+    .panel-body { padding: 18px; }
+
+    /* ── BUTTONS ── */
+    .btn {
+      font-family: 'Press Start 2P', monospace;
+      font-size: 8px; text-transform: uppercase;
+      border: 2px solid var(--accent);
+      background: transparent; color: var(--accent);
+      padding: 10px 16px; cursor: pointer;
+      transition: all 0.12s; box-shadow: 3px 3px 0 var(--border);
+    }
+    .btn:hover {
+      background: var(--accent); color: #fff;
+      transform: translate(-1px,-1px);
+      box-shadow: 4px 4px 0 var(--border), var(--glow);
+    }
+    .btn:active { transform: translate(1px,1px); box-shadow: none; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+    .btn.btn-play { border-color: var(--accent2); color: var(--accent2); }
+    .btn.btn-play:hover { background: var(--accent2); color: #fff; }
+    .btn.btn-dim { border-color: var(--text-dim); color: var(--text-dim); }
+    .btn.btn-dim:hover { background: var(--text-dim); color: #fff; }
+
+    /* ── CONTROLS ── */
+    .controls-grid {
+      display: flex; flex-wrap: wrap;
+      gap: 10px; align-items: center;
+    }
+    .checkbox-row {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 8px; color: var(--text);
+      width: 100%; margin-top: 6px;
+    }
+    .retro-checkbox {
+      appearance: none; width: 16px; height: 16px;
+      border: 2px solid var(--border);
+      background: var(--bg2); cursor: pointer;
+      position: relative; flex-shrink: 0;
+    }
+    .retro-checkbox:checked { background: var(--accent); border-color: var(--accent); }
+    .retro-checkbox:checked::after {
+      content: '✕'; position: absolute;
+      top: -3px; left: 1px; font-size: 11px; color: #fff;
+    }
+
+    .speed-row {
+      display: flex; align-items: center; flex-wrap: wrap;
+      gap: 10px; width: 100%; margin-top: 6px;
+    }
+    .speed-label { font-size: 7px; color: var(--text-dim); white-space: nowrap; }
+    .speed-options { display: flex; gap: 3px; flex-wrap: wrap; }
+    .speed-btn {
+      font-family: 'Press Start 2P', monospace; font-size: 7px;
+      border: 2px solid var(--border); background: transparent;
+      color: var(--text-dim); padding: 6px 10px; cursor: pointer;
+      transition: all 0.12s;
+    }
+    .speed-btn:hover, .speed-btn.active {
+      background: var(--accent3); border-color: var(--accent3); color: #fff;
+    }
+
+    /* ── INPUT ── */
+    .input-area {
+      width: 100%; background: var(--bg2);
+      border: 2px solid var(--border); color: var(--text);
+      font-family: 'Press Start 2P', monospace; font-size: 9px;
+      padding: 14px; resize: vertical; min-height: 90px;
+      outline: none; transition: border-color 0.2s, box-shadow 0.2s;
+      line-height: 2;
+    }
+    .input-area:focus { border-color: var(--accent); box-shadow: var(--glow); }
+    .input-area::placeholder { color: var(--text-dim); }
+
+    /* ── DISPLAY AREAS ── */
+    .display-area {
+      background: var(--bg2); border: 2px solid var(--border);
+      font-family: 'Press Start 2P', monospace; font-size: 8px;
+      color: var(--text-dim); padding: 14px;
+      min-height: 70px; line-height: 2.2;
+      word-break: break-all;
+    }
+    .display-area.active { color: var(--text); }
+
+    /* stats bar */
+    .stats-bar {
+      font-size: 7px; color: var(--accent2);
+      padding: 8px 18px; border-top: 1px dashed var(--border);
+      background: rgba(106,0,128,0.04);
+      display: none;
+    }
+    .stats-bar.visible { display: block; }
+
+    /* ── TWO COL ── */
+    .two-col {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 22px;
+    }
+    @media (max-width: 640px) { .two-col { grid-template-columns: 1fr; } }
+
+    /* ── DECODE ROW ── */
+    .decode-row {
+      display: flex; justify-content: flex-end;
+      padding: 10px 16px; border-top: 2px solid var(--border);
+    }
+    .decode-link {
+      font-family: 'Press Start 2P', monospace; font-size: 7px;
+      color: var(--accent2); text-decoration: none;
+    }
+    .decode-link:hover { text-decoration: underline; color: var(--accent); }
+
+    /* ── TABLE ── */
+    .symbol-table-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-family: 'Press Start 2P', monospace; font-size: 8px; }
+    thead th {
+      background: rgba(139,0,80,0.08); color: var(--accent);
+      font-size: 8px; letter-spacing: 0.12em; text-transform: uppercase;
+      padding: 12px 16px; text-align: left;
+      border-bottom: 2px solid var(--border);
+      position: sticky; top: 0; z-index: 1;
+    }
+    tbody tr { border-bottom: 1px solid rgba(208,112,168,0.3); transition: background 0.1s; }
+    tbody tr:hover { background: rgba(139,0,80,0.04); }
+    tbody tr.highlight-row { background: rgba(196,154,108,0.18); }
+    tbody td { padding: 12px 16px; color: var(--text-dim); }
+    tbody td:first-child { color: var(--text); }
+
+    /* corners */
+    .corner-dec {
+      position: absolute; width: 12px; height: 12px;
+      border-color: var(--accent); border-style: solid; opacity: 0.55;
+    }
+    .corner-dec.tl { top: 5px; left: 5px; border-width: 2px 0 0 2px; }
+    .corner-dec.tr { top: 5px; right: 5px; border-width: 2px 2px 0 0; }
+    .corner-dec.bl { bottom: 5px; left: 5px; border-width: 0 0 2px 2px; }
+    .corner-dec.br { bottom: 5px; right: 5px; border-width: 0 2px 2px 0; }
+
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+    .cursor {
+      display: inline-block; width: 9px; height: 13px;
+      background: var(--accent); vertical-align: middle;
+      margin-left: 4px; animation: blink 1s step-end infinite;
+    }
+
+    @keyframes borderPulse {
+      0%,100% { box-shadow: 4px 4px 0 var(--border); }
+      50%      { box-shadow: 4px 4px 0 var(--border), 0 0 16px rgba(139,0,80,0.1); }
+    }
+
+    /* decode modal overlay */
+    .modal-overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(30,0,24,0.7); z-index: 1000;
+      align-items: center; justify-content: center;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 2px solid var(--border);
+      box-shadow: 6px 6px 0 var(--border); padding: 24px;
+      max-width: 600px; width: 90%;
+    }
+    .modal-title {
+      font-size: 9px; color: var(--accent); margin-bottom: 16px;
+      border-bottom: 2px solid var(--border); padding-bottom: 10px;
+    }
+    .modal-body { font-size: 8px; color: var(--text); line-height: 2.2; word-break: break-all; }
+    .modal-close {
+      font-family: 'Press Start 2P', monospace; font-size: 7px;
+      border: 2px solid var(--accent2); background: transparent;
+      color: var(--accent2); padding: 8px 14px; cursor: pointer;
+      margin-top: 16px; display: block;
+    }
+    .modal-close:hover { background: var(--accent2); color: #fff; }
+  </style>
+</head>
+<body>
+<div class="wrapper">
+
+  <nav class="breadcrumb">
+    <a href="#">HOME</a>
+    <span class="sep">//</span>
+    <a href="pg.html">PLAYGROUND</a>
+    <span class="sep">//</span>
+    <span>LZW_ENCODE //</span>
+    <a href="about.html">About LZW</a>
+  </nav>
+
+  <header>
+    <div class="header-tag">// ALGORITHM VISUALIZATION SYSTEM</div>
+    <h1><span class="highlight">LZW</span> ENCODING</h1>
+    <h2>LZW Needs Almonds</h2>
+    <div class="header-line"></div>
+    <div class="header-sub">LEMPEL-ZIV-WELCH &middot; LOSSLESS DATA COMPRESSION &middot; INTERACTIVE MODULE</div>
+  </header>
+
+  <!-- Controls -->
+  <div class="panel" style="position:relative">
+    <div class="corner-dec tl"></div><div class="corner-dec tr"></div>
+    <div class="corner-dec bl"></div><div class="corner-dec br"></div>
+    <div class="panel-label">CONTROLS / SETTINGS</div>
+    <div class="panel-body">
+      <div class="controls-grid">
+        <button class="btn" id="btn-step">Step</button>
+        <button class="btn btn-play" id="btn-play">Play</button>
+        <button class="btn btn-dim" id="btn-pause">Pause</button>
+        <button class="btn btn-dim" id="btn-reset">Reset</button>
+
+        <div class="checkbox-row">
+          <input type="checkbox" class="retro-checkbox" id="singular"/>
+          <label for="singular">Display encodings for singular symbols</label>
+        </div>
+
+        <div class="speed-row">
+          <span class="speed-label">PLAYBACK SPEED ://</span>
+          <div class="speed-options">
+            <button class="speed-btn" data-speed="slow">Slow</button>
+            <button class="speed-btn active" data-speed="medium">Medium</button>
+            <button class="speed-btn" data-speed="fast">Fast</button>
+            <button class="speed-btn" data-speed="prestissimo">Prestissimo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Input -->
+  <div class="panel">
+    <div class="panel-label">INPUT STREAM</div>
+    <div class="panel-body">
+      <textarea class="input-area" id="input-area" placeholder="// ENTER INPUT STRING..."></textarea>
+    </div>
+  </div>
+
+  <!-- Debug + Encoded -->
+  <div class="two-col">
+    <div class="panel" id="panel-debug">
+      <div class="panel-label">DEBUG INFO</div>
+      <div class="panel-body">
+        <div class="display-area" id="debug-display">
+          <em>Nothing to display yet...</em><span class="cursor"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-encoded">
+      <div class="panel-label">ENCODED SYMBOLS</div>
+      <div class="panel-body">
+        <div class="display-area" id="encoded-display">
+          <em>Nothing to display yet...</em>
+        </div>
+      </div>
+      <div class="stats-bar" id="stats-bar"></div>
+      <div class="decode-row">
+        <a class="decode-link" id="decode-link" href="javascript:void(0);">[ DECODE THIS &rarr; ]</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Symbol Table -->
+  <div class="panel">
+    <div class="panel-label">SYMBOL / ENCODING TABLE</div>
+    <div class="symbol-table-wrap">
+      <table>
+        <thead>
+          <tr><th>Symbol</th><th>Encoding</th></tr>
+        </thead>
+        <tbody id="table-body">
+          <tr><td><em>*reserved*</em></td><td>256</td></tr>
+          <tr><td><em>*not shown*</em></td><td>0&ndash;255</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<!-- Decode Modal -->
+<div class="modal-overlay" id="modal">
+  <div class="modal">
+    <div class="modal-title">▶ DECODED OUTPUT</div>
+    <div class="modal-body" id="modal-body">...</div>
+    <button class="modal-close" id="modal-close">[ CLOSE ]</button>
+  </div>
+</div>
+
+<script src="lzw.js"></script>
+<script>
+  // ── DOM refs ──
+  const inputEl       = document.getElementById('input-area');
+  const debugEl       = document.getElementById('debug-display');
+  const encodedEl     = document.getElementById('encoded-display');
+  const statsBar      = document.getElementById('stats-bar');
+  const tableBody     = document.getElementById('table-body');
+  const singularCheck = document.getElementById('singular');
+  const btnStep       = document.getElementById('btn-step');
+  const btnPlay       = document.getElementById('btn-play');
+  const btnPause      = document.getElementById('btn-pause');
+  const btnReset      = document.getElementById('btn-reset');
+  const decodeLink    = document.getElementById('decode-link');
+  const modal         = document.getElementById('modal');
+  const modalBody     = document.getElementById('modal-body');
+  const modalClose    = document.getElementById('modal-close');
+
+  // ── State ──
+  let controller  = null;
+  let lastEncoded = null;
+  let lastTable   = null;
+  let currentSpeed = 'medium';
+
+  // ── Helpers ──
+  function resetDisplay() {
+    debugEl.innerHTML   = '<em>Nothing to display yet...</em><span class="cursor"></span>';
+    encodedEl.innerHTML = '<em>Nothing to display yet...</em>';
+    encodedEl.classList.remove('active');
+    debugEl.classList.remove('active');
+    statsBar.classList.remove('visible');
+    statsBar.textContent = '';
+    tableBody.innerHTML  =
+      '<tr><td><em>*reserved*</em></td><td>256</td></tr>' +
+      '<tr><td><em>*not shown*</em></td><td>0–255</td></tr>';
+    lastEncoded = null;
+    lastTable   = null;
+  }
+
+  function renderDebug(step) {
+    debugEl.classList.add('active');
+    let html = `<strong>TYPE:</strong> ${step.type}<br>`;
+    if (step.buffer   != null) html += `<strong>BUFFER:</strong> "${escHtml(step.buffer)}"<br>`;
+    if (step.char     != null) html += `<strong>CHAR:</strong> "${escHtml(step.char)}"<br>`;
+    if (step.outputCode != null) html += `<strong>OUTPUT CODE:</strong> ${step.outputCode}<br>`;
+    if (step.newEntry != null) html += `<strong>NEW ENTRY:</strong> "${escHtml(step.newEntry)}" → ${step.newCode}`;
+    debugEl.innerHTML = html;
+  }
+
+  function renderEncoded(encoded) {
+    encodedEl.classList.add('active');
+    encodedEl.textContent = formatEncoded(encoded);
+  }
+
+  function renderStats(input, encoded) {
+    const s = compressionStats(input, encoded);
+    statsBar.textContent = s.summary;
+    statsBar.classList.add('visible');
+  }
+
+  function renderTable(table, highlightCode) {
+    const rows = getEncodingTableRows(table, singularCheck.checked);
+    tableBody.innerHTML = rows.map(r => {
+      const isNew = highlightCode != null && r.code === highlightCode;
+      return `<tr class="${isNew ? 'highlight-row' : ''}">
+        <td>${escHtml(String(r.symbol))}</td>
+        <td>${r.code}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function escHtml(str) {
+    return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // ── Build controller from input ──
+  function initController() {
+    const input = inputEl.value.trim();
+    if (!input) { alert('Please enter an input string first!'); return false; }
+
+    try {
+      const { encoded, table, steps } = lzwEncode(input, { includeSingular: singularCheck.checked });
+      lastEncoded = encoded;
+      lastTable   = table;
+
+      renderEncoded(encoded);
+      renderStats(input, encoded);
+      renderTable(table, null);
+
+      controller = createPlaybackController(steps, (step) => {
+        renderDebug(step);
+        renderTable(table, step.newCode ?? null);
+      });
+
+      controller.setSpeed(currentSpeed);
+      return true;
+    } catch (e) {
+      alert('Encode error: ' + e.message);
+      return false;
+    }
+  }
+
+  // ── Button wiring ──
+  btnStep.addEventListener('click', () => {
+    if (!controller && !initController()) return;
+    controller.step();
+  });
+
+  btnPlay.addEventListener('click', () => {
+    if (!controller && !initController()) return;
+    controller.play();
+  });
+
+  btnPause.addEventListener('click', () => {
+    controller?.pause();
+  });
+
+  btnReset.addEventListener('click', () => {
+    controller?.reset();
+    controller = null;
+    resetDisplay();
+  });
+
+  // Re-encode live when input changes (reset controller)
+  inputEl.addEventListener('input', () => {
+    controller?.pause();
+    controller = null;
+    resetDisplay();
+  });
+
+  // Singular checkbox — re-render table if we have data
+  singularCheck.addEventListener('change', () => {
+    if (lastTable) renderTable(lastTable, null);
+  });
+
+  // Speed buttons
+  document.querySelectorAll('.speed-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.speed-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentSpeed = btn.dataset.speed;
+      controller?.setSpeed(currentSpeed);
+    });
+  });
+
+  // Decode link → show decoded output in modal
+  decodeLink.addEventListener('click', () => {
+    if (!lastEncoded) {
+      alert('Nothing encoded yet. Run the encoder first.');
+      return;
+    }
+    try {
+      const { decoded } = lzwDecode(lastEncoded);
+      modalBody.textContent = decoded;
+      modal.classList.add('open');
+    } catch (e) {
+      alert('Decode error: ' + e.message);
+    }
+  });
+
+  modalClose.addEventListener('click', () => modal.classList.remove('open'));
+  modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('open'); });
+</script>
+<footer>
+  <center>
+  <h2 style ="color:red">ITAC - IA 2 | 2026 | Aarushee 090 | Varun Nair 088 | Rohini Vemula 119 | Jenifer Vakharia 118 </h2>
+</footer></center>
+</body>
+</html>
